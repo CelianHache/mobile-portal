@@ -54,10 +54,10 @@ class VideoCall(
     @Volatile var portalShape = PortalShape()
 
     val localSink = ProxySink()
-    val remoteSink = ProxySink { portalShape.transform(it) }
+    val remoteSink = ProxySink { frame, viewport -> portalShape.transform(frame, viewport) }
 
     /** Test sans appel : notre caméra, avec la même forme de portail que la vidéo reçue. */
-    val previewSink = ProxySink { portalShape.transform(it) }
+    val previewSink = ProxySink { frame, viewport -> portalShape.transform(frame, viewport) }
 
     private val factory: PeerConnectionFactory
     private var pc: PeerConnection? = null
@@ -73,8 +73,8 @@ class VideoCall(
     private var audioTrack: AudioTrack? = null
     private var savedAudioMode = AudioManager.MODE_NORMAL
 
-    private val _micMuted = MutableStateFlow(false)
-    /** Micro coupé par l'utilisateur (bouton de la page d'appel). */
+    private val _micMuted = MutableStateFlow(true)
+    /** Micro coupé : c'est le cas au début de chaque appel, jusqu'au bouton « Activer le micro ». */
     val micMuted: StateFlow<Boolean> = _micMuted
 
     // App en arrière-plan : la caméra ne doit pas tourner (Android la bloque de toute façon).
@@ -243,7 +243,7 @@ class VideoCall(
         audioSource?.dispose()
         audioSource = null
         routeToSpeaker(false)
-        _micMuted.value = false
+        _micMuted.value = true // l'appel suivant recommence micro coupé
     }
 
     /**
@@ -378,10 +378,14 @@ class VideoCall(
 
     /**
      * Relais vers une vue qui peut apparaître ou disparaître avec l'écran.
-     * [transform] peut remplacer l'image (null = image d'origine) ; la nouvelle est libérée ici.
+     * [transform] reçoit l'image et [viewportRatio], et peut remplacer l'image (null = image
+     * d'origine) ; la nouvelle est libérée ici.
      */
-    class ProxySink(private val transform: ((VideoFrame) -> VideoFrame?)? = null) : VideoSink {
+    class ProxySink(private val transform: ((VideoFrame, Float) -> VideoFrame?)? = null) : VideoSink {
         @Volatile var target: VideoSink? = null
+
+        /** Format largeur/hauteur de la zone où la vue peut s'afficher, donné par l'écran (0 = inconnu). */
+        @Volatile var viewportRatio = 0f
 
         /** Ratio largeur/hauteur affiché de la dernière image reçue, avant [transform] (0 = aucune). */
         @Volatile var sourceRatio = 0f
@@ -390,7 +394,7 @@ class VideoCall(
         override fun onFrame(frame: VideoFrame) {
             sourceRatio = frame.rotatedWidth.toFloat() / frame.rotatedHeight
             val t = target ?: return
-            val out = transform?.invoke(frame)
+            val out = transform?.invoke(frame, viewportRatio)
             if (out == null) {
                 t.onFrame(frame)
             } else {

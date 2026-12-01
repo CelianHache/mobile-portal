@@ -3,13 +3,16 @@ package ca.uqac.mobile.dioramaportal.Screen
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,6 +44,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -56,8 +65,11 @@ import org.webrtc.SurfaceViewRenderer
 
 /**
  * Page d'appel : vidéo au ratio exact du flux reçu, et à côté (paysage) ou dessous (portrait)
- * le panneau avec le bouton « Mode portail », les réglages de taille du portail
- * (affichés d'office dès que l'appel commence) et le journal de l'appel en cours.
+ * le panneau avec les boutons, les réglages de taille du portail (affichés d'office dès que
+ * l'appel commence) et le journal de l'appel en cours.
+ *
+ * Le panneau a une taille fixe : changer la taille de l'image (deux doigts ou curseurs) ne le
+ * déplace pas, l'image s'adapte à l'intérieur de sa propre zone.
  */
 @Composable
 fun CallScreen(vm: CallViewModel, modifier: Modifier = Modifier) {
@@ -65,9 +77,6 @@ fun CallScreen(vm: CallViewModel, modifier: Modifier = Modifier) {
     val callLog by AppLog.call.collectAsState()
     val micMuted by vm.call.micMuted.collectAsState()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    // Ratio largeur/hauteur du flux reçu (connu à la première image). Gardé à la rotation.
-    var remoteRatio by rememberSaveable { mutableStateOf<Float?>(null) }
-    val onRatio = { r: Float -> remoteRatio = r }
     // Réglages du portail ouverts d'office au début de l'appel (émis ou reçu).
     var showShape by rememberSaveable { mutableStateOf(true) }
 
@@ -78,9 +87,10 @@ fun CallScreen(vm: CallViewModel, modifier: Modifier = Modifier) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { vm.portalMode.value = true }) { Text("Mode portail") }
                     OutlinedButton(onClick = { vm.link.disconnect() }) { Text("Raccrocher") }
-                    OutlinedButton(onClick = { vm.call.setMicMuted(!micMuted) }) {
-                        Text(if (micMuted) "Réactiver le micro" else "Couper le micro")
-                    }
+                }
+                // Toute la largeur : le changement de libellé ne déplace aucun bouton.
+                OutlinedButton(onClick = { vm.call.setMicMuted(!micMuted) }, Modifier.fillMaxWidth()) {
+                    Text(if (micMuted) "Activer le micro" else "Couper le micro")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(showShape, { showShape = true }, label = { Text("Taille du portail") })
@@ -98,33 +108,74 @@ fun CallScreen(vm: CallViewModel, modifier: Modifier = Modifier) {
         }
 
         if (landscape) {
-            // Vidéo à gauche : toute la hauteur, largeur dictée par son ratio.
-            // Le panneau prend toute la largeur restante (au moins MIN_PANEL).
-            val maxVideoWidth = maxWidth - MIN_PANEL
-            val videoWidth = remoteRatio?.let { minOf(maxHeight * it, maxVideoWidth) } ?: maxVideoWidth
+            // Panneau à droite, de largeur fixe ; la vidéo dispose de tout le reste.
+            val panelWidth = minOf(PANEL_WIDTH, maxWidth / 2)
             Row(Modifier.fillMaxSize()) {
-                VideoArea(vm.call, Modifier.width(videoWidth).fillMaxHeight(), onRatio)
-                panel(Modifier.weight(1f).fillMaxHeight())
+                VideoArea(vm, Modifier.weight(1f).fillMaxHeight())
+                panel(Modifier.width(panelWidth).fillMaxHeight())
             }
         } else {
-            // Vidéo en haut : toute la largeur, hauteur dictée par son ratio.
-            // Le panneau prend toute la hauteur restante (au moins MIN_PANEL).
-            val maxVideoHeight = maxHeight - MIN_PANEL
-            val videoHeight = remoteRatio?.let { minOf(maxWidth / it, maxVideoHeight) } ?: maxVideoHeight
+            // Panneau en bas, de hauteur fixe ; la vidéo dispose de tout le reste.
+            val panelHeight = minOf(PANEL_HEIGHT, maxHeight / 2)
             Column(Modifier.fillMaxSize()) {
-                VideoArea(vm.call, Modifier.fillMaxWidth().height(videoHeight), onRatio)
-                panel(Modifier.weight(1f).fillMaxWidth())
+                VideoArea(vm, Modifier.weight(1f).fillMaxWidth())
+                panel(Modifier.height(panelHeight).fillMaxWidth())
             }
         }
     }
 }
 
-/** Place minimale laissée au panneau à côté (ou sous) la vidéo. */
-private val MIN_PANEL = 240.dp
+/** Taille fixe du panneau : largeur en paysage, hauteur en portrait. */
+private val PANEL_WIDTH = 320.dp
+private val PANEL_HEIGHT = 360.dp
+
+/**
+ * Gestes sur la vidéo (mêmes réglages que les curseurs) :
+ * - deux doigts, comme sur YouTube : écarter agrandit l'image jusqu'à remplir toute la zone (puis
+ *   au-delà), pincer la réduit. Près du remplissage exact, un cran y ramène le zoom
+ *   (voir [PortalShape.detent]) ;
+ * - glisser, à un ou deux doigts : déplace l'image, qui suit le doigt, là où elle dépasse de la zone.
+ * Un glissement ou un pincement est consommé : il ne compte ni comme un appui ni comme un appui long.
+ */
+private fun Modifier.portalGestures(vm: CallViewModel, sink: VideoCall.ProxySink): Modifier = pointerInput(vm, sink) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        var rawZoom = vm.portalShape.value.zoom // zoom des doigts, sans le cran : il permet d'en sortir
+        var slop = Offset.Zero
+        var dragging = false
+        var event = currentEvent
+        while (event.changes.any { it.pressed }) {
+            val pinching = event.changes.count { it.pressed } >= 2
+            val pan = event.calculatePan()
+            slop += pan
+            // Un doigt : il faut dépasser le petit tremblement d'un appui.
+            if (pinching || slop.getDistance() > viewConfiguration.touchSlop) dragging = true
+            if (dragging) {
+                val old = vm.portalShape.value
+                var shape = old
+                val imageRatio = sink.sourceRatio * shape.stretch
+                val known = sink.sourceRatio > 0f && sink.viewportRatio > 0f
+                val factor = if (pinching) event.calculateZoom() else 1f
+                if (factor != 1f) {
+                    rawZoom = (rawZoom * factor).coerceIn(PortalShape.MIN_ZOOM, PortalShape.MAX_ZOOM)
+                    shape = shape.copy(
+                        zoom = if (known) PortalShape.detent(rawZoom, PortalShape.fillZoom(imageRatio, sink.viewportRatio))
+                        else rawZoom
+                    )
+                }
+                if (known) shape = shape.panned(pan.x, pan.y, imageRatio, size.width.toFloat(), size.height.toFloat())
+                if (shape != old) vm.setPortalShape(shape)
+                event.changes.forEach { it.consume() }
+            }
+            event = awaitPointerEvent()
+        }
+    }
+}
 
 /**
  * Mode portail du diorama : seulement la vidéo de l'autre lieu, sur fond noir, ratio conservé.
- * Toucher l'écran affiche / masque les réglages de taille ; appui long ou retour pour quitter.
+ * Deux doigts pour zoomer, glisser pour déplacer l'image ; toucher l'écran affiche / masque les réglages de taille ; appui long
+ * ou retour pour quitter.
  *
  * Aussi utilisé pour le test caméra sans appel ([test] = true) : on y voit notre propre caméra
  * telle que l'autre appareil l'afficherait, réglages ouverts d'office.
@@ -138,8 +189,9 @@ fun PortalScreen(vm: CallViewModel, onExit: () -> Unit, test: Boolean = false) {
         showHint = false
     }
     BackHandler(onBack = onExit)
+    val sink = if (test) vm.call.previewSink else vm.call.remoteSink
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        VideoView(vm.call, if (test) vm.call.previewSink else vm.call.remoteSink, mirror = false)
+        VideoView(vm.call, sink, mirror = false)
         // Calque transparent au-dessus de la vidéo pour capter les appuis.
         Box(
             Modifier.fillMaxSize().pointerInput(Unit) {
@@ -147,7 +199,7 @@ fun PortalScreen(vm: CallViewModel, onExit: () -> Unit, test: Boolean = false) {
                     onTap = { showControls = !showControls },
                     onLongPress = { onExit() },
                 )
-            }
+            }.portalGestures(vm, sink) // après les appuis dans la chaîne : reçoit les gestes en premier
         )
         if (test) {
             Text(
@@ -213,9 +265,13 @@ private fun PortalShapeControls(
         }
         // Le décalage déplace la zone recadrée : il faut zoomer pour avoir de la marge.
         val canShift = shape.zoom > 1.01f
-        if (!canShift) {
-            Text("Zoome pour pouvoir décaler l'image", color = textColor, style = MaterialTheme.typography.bodySmall)
-        }
+        // Toujours en place, seulement invisible : sinon les curseurs sautent pendant le zoom.
+        Text(
+            "Zoome pour pouvoir décaler l'image",
+            color = textColor,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.alpha(if (canShift) 0f else 1f)
+        )
         LabeledSlider("Décalage horizontal", "%+.0f %%".format(shape.offsetX * 100), textColor,
             shape.offsetX, -PortalShape.MAX_OFFSET..PortalShape.MAX_OFFSET, enabled = canShift) {
             vm.setPortalShape(shape.copy(offsetX = it))
@@ -260,17 +316,20 @@ private fun LabeledSlider(
     }
 }
 
-/** Vidéo de l'autre appareil en grand, aperçu de notre caméra en coin. */
+/** Vidéo de l'autre appareil en grand (zoom et déplacement aux doigts), aperçu de notre caméra en coin. */
 @Composable
-private fun VideoArea(call: VideoCall, modifier: Modifier, onRemoteRatio: (Float) -> Unit) {
-    Box(modifier, contentAlignment = Alignment.Center) {
-        VideoView(call, call.remoteSink, mirror = false, onRatio = onRemoteRatio)
+private fun VideoArea(vm: CallViewModel, modifier: Modifier) {
+    val call = vm.call
+    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+        VideoView(call, call.remoteSink, mirror = false)
         Box(
             Modifier.align(Alignment.BottomEnd).padding(8.dp).size(120.dp),
             contentAlignment = Alignment.BottomEnd
         ) {
             VideoView(call, call.localSink, mirror = true, onTop = true)
         }
+        // Calque transparent au-dessus des vidéos pour capter le geste.
+        Box(Modifier.fillMaxSize().portalGestures(vm, call.remoteSink))
     }
 }
 
@@ -280,7 +339,8 @@ private fun VideoArea(call: VideoCall, modifier: Modifier, onRemoteRatio: (Float
  *
  * SurfaceViewRenderer rogne l'image pour remplir la taille qu'on lui impose : on lui donne
  * donc exactement le ratio de la vidéo reçue (rotation comprise), la plus grande taille qui
- * tient dans l'espace disponible. Résultat : image entière, bandes noires si besoin.
+ * tient dans l'espace disponible. Le zoom change ce ratio jusqu'à celui de l'espace (plus de
+ * bandes noires), voir [PortalShape].
  */
 @Composable
 fun VideoView(
@@ -288,11 +348,10 @@ fun VideoView(
     sink: VideoCall.ProxySink,
     mirror: Boolean,
     onTop: Boolean = false,
-    onRatio: (Float) -> Unit = {},
 ) {
     var ratio by remember { mutableStateOf<Float?>(null) }
     AndroidView(
-        modifier = ratio?.let { Modifier.aspectRatio(it) } ?: Modifier.fillMaxSize(),
+        modifier = Modifier.fitRatio(ratio) { sink.viewportRatio = it },
         factory = { ctx ->
             SurfaceViewRenderer(ctx).apply {
                 val view = this
@@ -301,7 +360,7 @@ fun VideoView(
                     override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
                         if (width == 0 || height == 0) return
                         val r = if (rotation % 180 == 0) width.toFloat() / height else height.toFloat() / width
-                        view.post { ratio = r; onRatio(r) } // appelé depuis le thread de rendu
+                        view.post { ratio = r } // appelé depuis le thread de rendu
                     }
                 })
                 setMirror(mirror)
@@ -315,4 +374,21 @@ fun VideoView(
             view.release()
         }
     )
+}
+
+/**
+ * Plus grande taille au format [ratio] qui tient dans l'espace disponible (tout l'espace si null).
+ * À moins de 1 % du format de l'espace, on le remplit : les arrondis de taille de l'image
+ * laisseraient sinon un liseré noir. [onViewport] reçoit le format de l'espace disponible.
+ */
+private fun Modifier.fitRatio(ratio: Float?, onViewport: (Float) -> Unit): Modifier = layout { measurable, c ->
+    val viewport = if (c.maxHeight > 0) c.maxWidth.toFloat() / c.maxHeight else 0f
+    onViewport(viewport)
+    var width = c.maxWidth
+    var height = c.maxHeight
+    if (ratio != null && viewport > 0f && abs(ratio / viewport - 1f) >= 0.01f) {
+        if (ratio > viewport) height = (width / ratio).roundToInt() else width = (height * ratio).roundToInt()
+    }
+    val placeable = measurable.measure(Constraints.fixed(width, height))
+    layout(width, height) { placeable.place(0, 0) }
 }
