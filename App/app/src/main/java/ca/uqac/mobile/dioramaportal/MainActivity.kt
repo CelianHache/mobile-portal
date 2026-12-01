@@ -3,6 +3,7 @@ package ca.uqac.mobile.dioramaportal
 import android.Manifest
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -39,6 +40,7 @@ import ca.uqac.mobile.dioramaportal.Screen.ConnectScreen
 import ca.uqac.mobile.dioramaportal.Screen.PortalScreen
 import ca.uqac.mobile.dioramaportal.ViewModel.CallViewModel
 import ca.uqac.mobile.dioramaportal.ui.theme.DioramaPortalTheme
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -49,14 +51,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Les boutons de volume règlent le volume de l'appel, pas celui des sonneries.
+        volumeControlStream = AudioManager.STREAM_VOICE_CALL
         if (savedInstanceState == null) requestPermissions()
-        lifecycleScope.launch { vm.portalMode.collect { applyPortalMode(it) } }
+        lifecycleScope.launch {
+            combine(vm.portalMode, vm.testMode) { portal, test -> portal || test }.collect { applyPortalMode(it) }
+        }
         setContent {
             DioramaPortalTheme {
                 val status by vm.link.status.collectAsState()
                 val portal by vm.portalMode.collectAsState()
+                val test by vm.testMode.collectAsState()
                 when {
-                    portal -> PortalScreen(vm.call, onExit = { vm.portalMode.value = false })
+                    test -> PortalScreen(vm, onExit = { vm.stopTest() }, test = true)
+                    portal -> PortalScreen(vm, onExit = { vm.portalMode.value = false })
                     else -> Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                         if (status == PeerLink.Status.CONNECTED) {
                             CallScreen(vm, Modifier.padding(innerPadding))
@@ -116,6 +124,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         vm.call.resumeCamera()
+        vm.setAppVisible(true) // HELLO : les autres nous revoient
     }
 
     /**
@@ -125,13 +134,19 @@ class MainActivity : ComponentActivity() {
      */
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) vm.call.pauseCamera()
+        if (!isChangingConfigurations) {
+            vm.call.pauseCamera()
+            vm.setAppVisible(false) // BYE : les autres ne nous voient plus
+        }
     }
 
     private val permissionRequest =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             if (result[Manifest.permission.CAMERA] == false) {
                 Toast.makeText(this, "Sans la caméra, l'autre appareil ne recevra pas d'image", Toast.LENGTH_LONG).show()
+            }
+            if (result[Manifest.permission.RECORD_AUDIO] == false) {
+                Toast.makeText(this, "Sans le micro, l'autre appareil ne vous entendra pas", Toast.LENGTH_LONG).show()
             }
             if (result[LOCAL_NETWORK] == false) {
                 Toast.makeText(
@@ -146,6 +161,7 @@ class MainActivity : ComponentActivity() {
     private fun requestPermissions() {
         val wanted = buildList {
             add(Manifest.permission.CAMERA)
+            add(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= 37) add(LOCAL_NETWORK)
         }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (wanted.isNotEmpty()) permissionRequest.launch(wanted.toTypedArray())
