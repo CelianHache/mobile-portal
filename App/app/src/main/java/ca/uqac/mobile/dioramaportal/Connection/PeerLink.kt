@@ -32,7 +32,25 @@ import java.net.Socket
  */
 class PeerLink {
 
-    enum class Status { IDLE, LISTENING, CONNECTING, CONNECTED }
+    enum class Status { IDLE, LISTENING, CONNECTING, WAITING_ANSWER, CONNECTED }
+
+    /** Demande entrante en attente de réponse de l'utilisateur (null s'il n'y en a pas). */
+    data class IncomingRequest(val from: String, val name: String)
+
+    private val _incoming = MutableStateFlow<IncomingRequest?>(null)
+    val incoming: StateFlow<IncomingRequest?> = _incoming.asStateFlow()
+
+    // Socket mis de côté pendant que la pop-up est affichée
+    private var pendingSocket: Socket? = null
+    private var pendingReader: BufferedReader? = null
+    private var pendingTimeout: Job? = null
+
+    /** Socket de notre demande sortante (avant ACCEPT), gardé pour pouvoir l'annuler. */
+    @Volatile private var outgoing: Socket? = null
+
+    /** Appareil qu'on est en train d'appeler (null si aucune demande en cours). */
+    private val _calling = MutableStateFlow<String?>(null)
+    val calling: StateFlow<String?> = _calling.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -99,22 +117,53 @@ class PeerLink {
         return null
     }
 
-    /** Se connecte à l'autre appareil (IP ou nom d'hôte). */
+    /** Envoie une demande de connexion à l'autre appareil (IP ou nom d'hôte) et attend sa réponse. */
     fun connect(host: String) {
-        if (socket != null) return
+        if (socket != null || outgoing != null) return
+        val target = host.trim()
+        val s = Socket()
+        outgoing = s                     // avant connect() : on peut annuler pendant la connexion aussi
+        _calling.value = target
         _status.value = Status.CONNECTING
-        log("Connexion à $host:$PORT…")
         scope.launch {
             try {
-                val s = Socket()
-                s.connect(InetSocketAddress(host.trim(), PORT), CONNECT_TIMEOUT_MS)
-                attach(s, initiator = true)
-                send("hello from ${Build.MODEL}")
+                s.connect(InetSocketAddress(target, PORT), CONNECT_TIMEOUT_MS)
+                val reader = s.getInputStream().bufferedReader()
+                s.getOutputStream().write("$REQUEST ${Build.MODEL}\n".toByteArray())
+                _status.value = Status.WAITING_ANSWER
+                log("Demande envoyée à $target, en attente d'acceptation…")
+
+                s.soTimeout = ANSWER_TIMEOUT_MS + 5_000       // un peu plus que le délai de l'autre côté
+                val answer = reader.readLine()
+                s.soTimeout = 0
+                if (outgoing !== s) throw java.io.IOException("annulée")
+                outgoing = null
+                _calling.value = null
+                when (answer) {
+                    ACCEPT -> attach(s, initiator = true, reader = reader)   // même reader : rien n'est perdu
+                    BUSY   -> { log("L'appareil est occupé"); s.close(); backToListening() }
+                    else   -> { log("Demande refusée"); s.close(); backToListening() }
+                }
             } catch (e: Exception) {
-                log("Échec : ${e.message}")
-                _status.value = if (server != null) Status.LISTENING else Status.IDLE
+                // outgoing remis à null par cancelRequest() : c'est nous qui avons annulé
+                log(if (outgoing !== s) "Demande annulée" else "Échec : ${e.message}")
+                if (outgoing === s) outgoing = null
+                _calling.value = null
+                runCatching { s.close() }
+                backToListening()
             }
         }
+    }
+
+    /** Annule la demande en cours : fermer le socket débloque connect() ou readLine(). */
+    fun cancelRequest() {
+        val s = outgoing ?: return
+        outgoing = null
+        runCatching { s.close() }
+    }
+
+    private fun backToListening() {
+        _status.value = if (server != null) Status.LISTENING else Status.IDLE
     }
 
     fun send(text: String) {
@@ -150,6 +199,8 @@ class PeerLink {
 
     fun close() {
         closed = true
+        cancelRequest()
+        synchronized(this) { takePending() }?.let { (s, _) -> runCatching { s.close() } }
         disconnect()
         runCatching { server?.close() }
         server = null
@@ -161,7 +212,7 @@ class PeerLink {
      * liste Tailscale) reçoit [PONG] et la connexion est fermée, sans ouvrir de session.
      */
     private fun handleIncoming(s: Socket) {
-        val from = s.inetAddress.hostAddress
+        val from = s.inetAddress.hostAddress ?: "inconnu"
         val reader = s.getInputStream().bufferedReader()
         val first = try {
             s.soTimeout = FIRST_LINE_TIMEOUT_MS
@@ -174,16 +225,72 @@ class PeerLink {
             runCatching { s.close() }
             return
         }
+
+        if (!first.startsWith("$REQUEST ")) {          // tout autre premier message est refusé
+            runCatching { s.close() }
+            log("Connexion ignorée de $from (pas de demande)")
+            return
+        }
         synchronized(this) {
-            if (socket != null) {
-                // Déjà en session : on refuse.
-                runCatching { s.close() }
-                log("Connexion refusée de $from (déjà connecté)")
+            if (socket != null || pendingSocket != null) {   // déjà en appel ou demande déjà affichée
+                runCatching { s.getOutputStream().write("$BUSY\n".toByteArray()); s.close() }
                 return
             }
-            log("Connexion entrante de $from")
-            attach(s, initiator = false, reader = reader, firstLine = first)
+            pendingSocket = s
+            pendingReader = reader
+            _incoming.value = IncomingRequest(from, first.removePrefix("$REQUEST ").trim())
+            log("Demande de connexion de $from")
+            // Personne ne répond : refus automatique
+            pendingTimeout = scope.launch { delay(ANSWER_TIMEOUT_MS.toLong()); rejectIncoming() }
         }
+
+        // Seul lecteur de ce socket, avant comme après l'acceptation. Avant ACCEPT, l'appelant
+        // n'envoie rien : la fin du flux veut dire qu'il a annulé sa demande.
+        try {
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (socket === s) handleLine(line) else break   // message avant acceptation : anormal
+            }
+        } catch (_: Exception) {
+        }
+        synchronized(this) {
+            if (pendingSocket === s) {
+                takePending()                         // ferme la pop-up d'acceptation
+                log("Demande annulée par $from")
+            }
+        }
+        runCatching { s.close() }
+        if (socket === s) disconnect()
+    }
+
+    fun acceptIncoming() = scope.launch {
+        val (s, r) = synchronized(this@PeerLink) { takePending() } ?: return@launch
+        try {
+            // handleIncoming lit déjà ce socket : attach ne lance pas de seconde lecture.
+            // Attaché avant d'envoyer ACCEPT, pour que l'offre de l'appelant soit bien traitée.
+            attach(s, initiator = false, reader = r, startReading = false)
+            send(ACCEPT)
+        } catch (e: Exception) {
+            log("Acceptation impossible : ${e.message}")
+            runCatching { s.close() }
+            if (socket === s) disconnect()
+        }
+    }
+
+    fun rejectIncoming() = scope.launch {
+        val (s, _) = synchronized(this@PeerLink) { takePending() } ?: return@launch
+        runCatching { s.getOutputStream().write("$REJECT\n".toByteArray()); s.close() }
+        log("Demande refusée")
+    }
+
+    /** Retire la demande en attente (appeler sous synchronized). */
+    private fun takePending(): Pair<Socket, BufferedReader>? {
+        val s = pendingSocket ?: return null
+        val r = pendingReader!!
+        pendingSocket = null; pendingReader = null
+        pendingTimeout?.cancel(); pendingTimeout = null
+        _incoming.value = null
+        return s to r
     }
 
     private fun attach(
@@ -191,6 +298,7 @@ class PeerLink {
         initiator: Boolean,
         reader: BufferedReader = s.getInputStream().bufferedReader(),
         firstLine: String? = null,
+        startReading: Boolean = true,
     ) {
         s.tcpNoDelay = true
         socket = s
@@ -201,6 +309,7 @@ class PeerLink {
         log("Connecté à ${s.inetAddress.hostAddress}" + if (initiator) " (initiateur)" else "")
         // Avant de lire : l'appel vidéo doit exister quand l'offre arrive.
         onConnected?.invoke(initiator)
+        if (!startReading) return
         readJob = scope.launch {
             try {
                 firstLine?.let { handleLine(it) }
@@ -227,6 +336,11 @@ class PeerLink {
         /** Test de présence : l'app répond [PONG] sans ouvrir de session. */
         const val PING = "PING"
         const val PONG = "PONG"
+        const val REQUEST = "REQUEST"
+        const val ACCEPT = "ACCEPT"
+        const val REJECT = "REJECT"
+        const val BUSY = "BUSY"
+        private const val ANSWER_TIMEOUT_MS = 30_000
         private const val CONNECT_TIMEOUT_MS = 5000
         private const val FIRST_LINE_TIMEOUT_MS = 5000
         private const val BIND_ATTEMPTS = 20
