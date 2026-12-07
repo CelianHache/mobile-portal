@@ -100,6 +100,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
             call.stop()
             portalMode.value = false
         }
+        call.onConnectionLost = { link.disconnect() }
         // HELLO / BYE reçus d'un autre appareil : mise à jour immédiate de la liste.
         link.onPresence = { ip, open -> tailscale.setAppOpen(ip, open) }
         link.startListening()

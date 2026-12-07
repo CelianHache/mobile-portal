@@ -31,6 +31,8 @@ import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import java.util.concurrent.Executors
+import android.os.Handler
+import android.os.Looper
 
 /**
  * Appel vidéo WebRTC minimal entre deux pairs, sans serveur :
@@ -76,6 +78,15 @@ class VideoCall(
     private val _micMuted = MutableStateFlow(true)
     /** Micro coupé : c'est le cas au début de chaque appel, jusqu'au bouton « Activer le micro ». */
     val micMuted: StateFlow<Boolean> = _micMuted
+
+    /** Appelé quand la liaison vidéo est perdue pour de bon (réseau coupé, autre appareil disparu). */
+    var onConnectionLost: (() -> Unit)? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val lostRunnable = Runnable {
+        log("WebRTC : connexion perdue, on raccroche")
+        onConnectionLost?.invoke()
+    }
 
     // App en arrière-plan : la caméra ne doit pas tourner (Android la bloque de toute façon).
     private var cameraPaused = false
@@ -218,6 +229,7 @@ class VideoCall(
 
     /** Raccroche : ferme la connexion et coupe la caméra (sauf test caméra en cours). */
     fun stop() = executor.execute {
+        mainHandler.removeCallbacks(lostRunnable)
         pc?.dispose()
         pc = null
         remoteDescriptionSet = false
@@ -332,16 +344,22 @@ class VideoCall(
     }
 
     private val observer = object : PeerConnection.Observer {
-        override fun onIceCandidate(candidate: IceCandidate) {
-            log("ICE local : ${describe(candidate)}")
-            sendSignal(
-                JSONObject()
-                    .put("type", "ice")
-                    .put("sdpMid", candidate.sdpMid)
-                    .put("sdpMLineIndex", candidate.sdpMLineIndex)
-                    .put("candidate", candidate.sdp)
-                    .toString()
-            )
+        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+            log("WebRTC : ICE $state")
+            when (state) {
+                // Plus de nouvelles : on laisse une chance au réseau de revenir.
+                PeerConnection.IceConnectionState.DISCONNECTED ->
+                    mainHandler.postDelayed(lostRunnable, LOST_GRACE_MS)
+                // Perdu pour de bon : on raccroche tout de suite.
+                PeerConnection.IceConnectionState.FAILED -> {
+                    mainHandler.removeCallbacks(lostRunnable)
+                    mainHandler.post(lostRunnable)
+                }
+                // Revenu : on annule le raccrochage prévu.
+                PeerConnection.IceConnectionState.CONNECTED,
+                PeerConnection.IceConnectionState.COMPLETED -> mainHandler.removeCallbacks(lostRunnable)
+                else -> Unit
+            }
         }
 
         override fun onTrack(transceiver: RtpTransceiver) {
@@ -414,5 +432,8 @@ class VideoCall(
         private const val CAPTURE_WIDTH = 640
         private const val CAPTURE_HEIGHT = 480
         private const val CAPTURE_FPS = 30
+
+        /** Durée tolérée en DISCONNECTED avant de raccrocher. */
+        private const val LOST_GRACE_MS = 10_000L
     }
 }

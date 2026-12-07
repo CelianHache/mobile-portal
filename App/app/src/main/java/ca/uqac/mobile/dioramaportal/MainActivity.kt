@@ -140,6 +140,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+
+    override fun onDestroy() {
+        if (isFinishing) vm.link.disconnect()
+        super.onDestroy()
+    }
+
     private val permissionRequest =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             if (result[Manifest.permission.CAMERA] == false) {

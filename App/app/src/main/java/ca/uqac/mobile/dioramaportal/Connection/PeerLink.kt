@@ -197,6 +197,7 @@ class PeerLink {
     /** Ajoute une ligne au journal affiché à l'écran. */
     fun info(msg: String) = AppLog.log(msg)
 
+    @Synchronized
     fun disconnect() {
         val s = socket ?: return
         socket = null
