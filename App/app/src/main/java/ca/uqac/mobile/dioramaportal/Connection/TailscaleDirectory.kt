@@ -89,6 +89,10 @@ class TailscaleDirectory(context: Context) {
         }
     }
 
+    /** Nom Tailscale de l'appareil qui a cette IP, ou null s'il n'est pas dans la liste. */
+    fun nameOf(ip: String?): String? =
+        (_state.value as? State.Loaded)?.devices?.firstOrNull { it.ip == ip }?.hostname
+
     /** Notre app est-elle à l'écran ? Décide si on annonce HELLO après un chargement. */
     @Volatile private var visible = true
 

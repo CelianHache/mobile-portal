@@ -83,7 +83,7 @@ fun CallScreen(vm: CallViewModel, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val panel: @Composable (Modifier) -> Unit = { m ->
             Column(m.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("En appel avec ${peer.orEmpty()}", style = MaterialTheme.typography.titleMedium)
+                Text("En appel avec ${vm.tailscale.nameOf(peer) ?: peer.orEmpty()}", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { vm.portalMode.value = true }) { Text("Mode portail") }
                     OutlinedButton(onClick = { vm.link.disconnect() }) { Text("Raccrocher") }

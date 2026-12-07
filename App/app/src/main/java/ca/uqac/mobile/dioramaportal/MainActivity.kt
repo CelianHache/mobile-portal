@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
                     AlertDialog(
                         onDismissRequest = { },        // pas de fermeture en touchant à côté : il faut répondre
                         title = { Text("Demande de connexion") },
-                        text = { Text("${r.name} (${r.from}) veut ouvrir un appel vidéo.") },
+                        text = { Text("${vm.tailscale.nameOf(r.from) ?: r.name} (${r.from}) veut ouvrir un appel vidéo.") },
                         confirmButton = { TextButton(onClick = { vm.link.acceptIncoming() }) { Text("Accepter") } },
                         dismissButton = { TextButton(onClick = { vm.link.rejectIncoming() }) { Text("Refuser") } },
                     )
