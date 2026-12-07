@@ -344,6 +344,27 @@ class VideoCall(
     }
 
     private val observer = object : PeerConnection.Observer {
+
+        override fun onIceCandidate(candidate: IceCandidate) {
+            log("ICE local : ${describe(candidate)}")
+            sendSignal(
+                JSONObject()
+                    .put("type", "ice")
+                    .put("sdpMid", candidate.sdpMid)
+                    .put("sdpMLineIndex", candidate.sdpMLineIndex)
+                    .put("candidate", candidate.sdp)
+                    .toString()
+            )
+        }
+
+        override fun onTrack(transceiver: RtpTransceiver) {
+            when (val track = transceiver.receiver.track()) {
+                is VideoTrack -> track.addSink(remoteSink)
+                // Le son reçu est joué tout seul par le module audio : rien à brancher.
+                is AudioTrack -> log("WebRTC : son de l'autre appareil reçu")
+            }
+        }
+
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
             log("WebRTC : ICE $state")
             when (state) {
@@ -360,18 +381,6 @@ class VideoCall(
                 PeerConnection.IceConnectionState.COMPLETED -> mainHandler.removeCallbacks(lostRunnable)
                 else -> Unit
             }
-        }
-
-        override fun onTrack(transceiver: RtpTransceiver) {
-            when (val track = transceiver.receiver.track()) {
-                is VideoTrack -> track.addSink(remoteSink)
-                // Le son reçu est joué tout seul par le module audio : rien à brancher.
-                is AudioTrack -> log("WebRTC : son de l'autre appareil reçu")
-            }
-        }
-
-        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
-            log("WebRTC : ICE $state")
         }
 
         override fun onSignalingChange(state: PeerConnection.SignalingState) {}
@@ -429,8 +438,8 @@ class VideoCall(
             return if (f.size >= 8) "${f[2]} ${f[4]}:${f[5]} ${f[7]}" else c.sdp
         }
 
-        private const val CAPTURE_WIDTH = 640
-        private const val CAPTURE_HEIGHT = 480
+        private const val CAPTURE_WIDTH = 960
+        private const val CAPTURE_HEIGHT = 720
         private const val CAPTURE_FPS = 30
 
         /** Durée tolérée en DISCONNECTED avant de raccrocher. */
