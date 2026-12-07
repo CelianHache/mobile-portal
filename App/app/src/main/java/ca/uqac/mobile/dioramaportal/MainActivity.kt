@@ -55,7 +55,12 @@ class MainActivity : ComponentActivity() {
         volumeControlStream = AudioManager.STREAM_VOICE_CALL
         if (savedInstanceState == null) requestPermissions()
         lifecycleScope.launch {
-            combine(vm.portalMode, vm.testMode) { portal, test -> portal || test }.collect { applyPortalMode(it) }
+            combine(vm.link.status, vm.portalMode, vm.testMode) { status, portal, test ->
+                status == PeerLink.Status.CONNECTED || portal || test
+            }.collect { keepOn ->
+                if (keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
         }
         setContent {
             DioramaPortalTheme {
@@ -103,7 +108,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Mode portail : barres système masquées, écran toujours allumé, orientation verrouillée
+     * Mode portail : barres système masquées, orientation verrouillée
      * (le téléphone est fixe dans son boîtier).
      */
     private fun applyPortalMode(on: Boolean) {
@@ -111,11 +116,9 @@ class MainActivity : ComponentActivity() {
         if (on) {
             bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             bars.hide(WindowInsetsCompat.Type.systemBars())
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
         } else {
             bars.show(WindowInsetsCompat.Type.systemBars())
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
