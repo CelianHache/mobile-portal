@@ -45,7 +45,7 @@ L'application ne reçoit les appels que lorsqu'elle est **ouverte et à l'écran
 - **Raccrocher** : termine l'appel.
 - **Taille du portail** : réglages de l'image (voir plus bas).
 
-Si vous quittez l'application, votre caméra et votre micro se coupent jusqu'à votre retour. Si le réseau est coupé plus de 10 secondes, l'appel se termine.
+Si vous quittez l'application, votre caméra et votre micro se coupent jusqu'à votre retour. Si le réseau est coupé l'appel se termine.
 
 ## Mode portail
 
@@ -85,6 +85,6 @@ Les réglages sont gardés d'un lancement à l'autre : réglez-les une fois pour
 | « clé refusée » | La clé Tailscale a expiré : appuyez sur **Changer la clé** et créez-en une nouvelle. |
 | L'autre ne vous entend pas | Appuyez sur **Activer le micro**, et vérifiez l'autorisation Micro. |
 | Pas d'image chez l'autre | Vérifiez l'autorisation Caméra, et que l'application est à l'écran. |
-| L'appel se coupe tout seul | Le réseau a été coupé plus de 10 secondes. Rapprochez-vous du Wi-Fi. |
+| L'appel se coupe tout seul | Le réseau a été coupé. Rapprochez-vous du Wi-Fi. |
 
 En cas de problème, le bouton **Ouvrir ▲** de la barre **Console**, en bas de l'écran d'accueil, affiche le journal de l'application : joignez-le si vous signalez un bug.
