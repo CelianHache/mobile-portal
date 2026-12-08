@@ -161,7 +161,7 @@ Pour savoir sur quels appareils l'application est ouverte, il envoie `PING` à c
 - **Vidéo** : caméra frontale en 960×720 à 30 images/s. Le format 4:3 garde tout le cercle d'une lentille fisheye.
 - **Audio** : micro avec annulation d'écho, son sur le haut-parleur. Le micro est coupé au début de chaque appel.
 - **Affichage** : la vidéo reçue n'est pas inversée en miroir, pour l'effet de fenêtre ; notre propre caméra, en petit, l'est.
-- **Perte de liaison** : si la connexion est coupée plus de 10 secondes, l'appel est terminé.
+- **Perte de liaison** : si la connexion est coupée, l'appel est terminé.
 
 ## Forme du portail
 
@@ -245,7 +245,6 @@ Le lint Android :
 - Pas de découverte automatique sur le réseau local (mDNS) : il faut saisir l'adresse IP.
 - Pas de STUN ni de TURN : sans réseau commun ni VPN, les appareils ne peuvent pas se joindre.
 - La correction optique de la lentille fisheye (projection hémisphérique) n'est pas implémentée : l'image est seulement recadrée et étirée.
-- Pas de reconnexion automatique après une coupure : l'appel est terminé après 10 s de perte de liaison.
 - Signalisation non chiffrée et non authentifiée, voir [Sécurité](#sécurité).
 - Un message de signalisation mal formé envoyé par un appareil connecté peut faire planter l'application.
 - L'interface est en français, avec des textes écrits directement dans le code plutôt que dans `strings.xml`.
