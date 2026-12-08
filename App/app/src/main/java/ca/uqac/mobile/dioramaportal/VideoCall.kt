@@ -79,7 +79,7 @@ class VideoCall(
     /** Micro coupé : c'est le cas au début de chaque appel, jusqu'au bouton « Activer le micro ». */
     val micMuted: StateFlow<Boolean> = _micMuted
 
-    /** Appelé quand la liaison vidéo est perdue pour de bon (réseau coupé, autre appareil disparu). */
+    /** Appelé dès que la liaison vidéo est coupée (réseau coupé, autre appareil disparu). */
     var onConnectionLost: (() -> Unit)? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -368,17 +368,14 @@ class VideoCall(
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
             log("WebRTC : ICE $state")
             when (state) {
-                // Plus de nouvelles : on laisse une chance au réseau de revenir.
-                PeerConnection.IceConnectionState.DISCONNECTED ->
-                    mainHandler.postDelayed(lostRunnable, LOST_GRACE_MS)
-                // Perdu pour de bon : on raccroche tout de suite.
+                // Liaison coupée (plus de nouvelles de l'autre) ou perdue : on raccroche tout de
+                // suite, sans attendre qu'elle revienne. removeCallbacks évite de raccrocher deux
+                // fois quand DISCONNECTED est suivi de FAILED.
+                PeerConnection.IceConnectionState.DISCONNECTED,
                 PeerConnection.IceConnectionState.FAILED -> {
                     mainHandler.removeCallbacks(lostRunnable)
                     mainHandler.post(lostRunnable)
                 }
-                // Revenu : on annule le raccrochage prévu.
-                PeerConnection.IceConnectionState.CONNECTED,
-                PeerConnection.IceConnectionState.COMPLETED -> mainHandler.removeCallbacks(lostRunnable)
                 else -> Unit
             }
         }
@@ -441,8 +438,5 @@ class VideoCall(
         private const val CAPTURE_WIDTH = 960
         private const val CAPTURE_HEIGHT = 720
         private const val CAPTURE_FPS = 30
-
-        /** Durée tolérée en DISCONNECTED avant de raccrocher. */
-        private const val LOST_GRACE_MS = 10_000L
     }
 }
