@@ -13,7 +13,7 @@ Aucun serveur n'est nécessaire : les deux téléphones se parlent directement, 
 - **Mode portail** : la vidéo de l'autre lieu seule, en plein écran, écran toujours allumé.
 - Réglage de la forme du portail (zoom, étirement, décalage, aux doigts ou par curseurs), pensé pour une lentille fisheye 180° clipsée sur la caméra.
 - Micro coupé par défaut au début de chaque appel.
-- Raccrochage automatique si la liaison est perdue plus de 10 secondes.
+- Raccrochage automatique dès que la liaison avec l'autre appareil est perdue.
 - Console de diagnostic intégrée.
 
 ## Matériel
