@@ -103,7 +103,6 @@ Seuls S et SD comptent comme réussites pour valider une hypothèse.
 2. À quelle fréquence faites-vous des appels vidéo ? (jamais, quelques fois par an, chaque mois, chaque semaine, chaque jour)
 3. Avec quelles applications ? (réponse libre)
 4. Avez-vous déjà utilisé un VPN ou Tailscale ? (oui / non / je ne sais pas ce que c'est)
-5. Avez-vous des proches qui vivent loin de vous et que vous aimeriez voir plus souvent ? (oui / non)
 
 ### SEQ - après chaque tâche
 
@@ -143,7 +142,6 @@ Lecture : environ 68 = dans la moyenne ; au-dessus de 80 = très bon ; sous 51 =
 > Je comprends que :
 >
 > - ce test évalue l'application et non mes compétences ;
-> - l'écran du téléphone est enregistré pendant la séance, mais ni mon visage ni ma voix ;
 > - mes réponses sont anonymisées (je suis identifié·e par un numéro, P1 à P4) et servent uniquement au rapport du cours ;
 > - je peux arrêter le test à tout moment, sans avoir à me justifier.
 >
