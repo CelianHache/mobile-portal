@@ -13,7 +13,7 @@ import kotlin.math.sqrt
  * on zoome dessus puis on l'étire pour remplir l'écran comme une vraie fenêtre.
  *
  * Tout est exprimé dans le sens d'affichage (rotation de l'image déjà appliquée) :
- * - [zoom] ≥ 1 : agrandit l'image sans la déformer (comme sur YouTube). Elle occupe d'abord les
+ * - [zoom] ≥ 1 : agrandit l'image sans la déformer. Elle occupe d'abord les
  *   bandes noires autour d'elle ; seul ce qui dépasse de la zone d'affichage est rogné ;
  * - [stretch] : étirement horizontal (> 1 plus large, < 1 plus haut) ;
  * - [offsetX], [offsetY] : décalage du recadrage dans la marge laissée par le zoom,

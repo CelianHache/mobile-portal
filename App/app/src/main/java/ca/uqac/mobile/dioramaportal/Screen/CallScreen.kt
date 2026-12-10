@@ -68,9 +68,6 @@ import org.webrtc.SurfaceViewRenderer
  * Page d'appel : vidéo au ratio exact du flux reçu, et à côté (paysage) ou dessous (portrait)
  * le panneau avec les boutons, les réglages de taille du portail (affichés d'office dès que
  * l'appel commence) et le journal de l'appel en cours.
- *
- * Le panneau a une taille fixe : changer la taille de l'image (deux doigts ou curseurs) ne le
- * déplace pas, l'image s'adapte à l'intérieur de sa propre zone.
  */
 @Composable
 fun CallScreen(vm: CallViewModel, modifier: Modifier = Modifier) {
@@ -89,7 +86,6 @@ fun CallScreen(vm: CallViewModel, modifier: Modifier = Modifier) {
                     Button(onClick = { vm.portalMode.value = true }) { Text("Mode portail") }
                     OutlinedButton(onClick = { vm.link.disconnect() }) { Text("Raccrocher") }
                 }
-                // Toute la largeur : le changement de libellé ne déplace aucun bouton.
                 OutlinedButton(onClick = { vm.call.setMicMuted(!micMuted) }, Modifier.fillMaxWidth()) {
                     Text(if (micMuted) "Activer le micro" else "Couper le micro")
                 }
@@ -132,8 +128,8 @@ private val PANEL_HEIGHT = 360.dp
 
 /**
  * Gestes sur la vidéo (mêmes réglages que les curseurs) :
- * - deux doigts, comme sur YouTube : écarter agrandit l'image jusqu'à remplir toute la zone (puis
- *   au-delà), pincer la réduit. Près du remplissage exact, un cran y ramène le zoom
+ * - deux doigts : écarter agrandit l'image jusqu'à remplir toute la zone,
+ *   pincer la réduit. Près du remplissage exact, un cran y ramène le zoom
  *   (voir [PortalShape.detent]) ;
  * - glisser, à un ou deux doigts : déplace l'image, qui suit le doigt, là où elle dépasse de la zone.
  * Un glissement ou un pincement est consommé : il ne compte ni comme un appui ni comme un appui long.
@@ -141,7 +137,7 @@ private val PANEL_HEIGHT = 360.dp
 private fun Modifier.portalGestures(vm: CallViewModel, sink: ProxySink): Modifier = pointerInput(vm, sink) {
     awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false)
-        var rawZoom = vm.portalShape.value.zoom // zoom des doigts, sans le cran : il permet d'en sortir
+        var rawZoom = vm.portalShape.value.zoom
         var slop = Offset.Zero
         var dragging = false
         var event = currentEvent
@@ -200,7 +196,7 @@ fun PortalScreen(vm: CallViewModel, onExit: () -> Unit, test: Boolean = false) {
                     onTap = { showControls = !showControls },
                     onLongPress = { onExit() },
                 )
-            }.portalGestures(vm, sink) // après les appuis dans la chaîne : reçoit les gestes en premier
+            }.portalGestures(vm, sink)
         )
         if (test) {
             Text(
@@ -361,7 +357,7 @@ fun VideoView(
                     override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
                         if (width == 0 || height == 0) return
                         val r = if (rotation % 180 == 0) width.toFloat() / height else height.toFloat() / width
-                        view.post { ratio = r } // appelé depuis le thread de rendu
+                        view.post { ratio = r }
                     }
                 })
                 setMirror(mirror)
