@@ -11,7 +11,7 @@ import ca.uqac.mobile.dioramaportal.Log.AppLog
 import ca.uqac.mobile.dioramaportal.Connection.PeerLink
 import ca.uqac.mobile.dioramaportal.Connection.TailscaleDirectory
 import ca.uqac.mobile.dioramaportal.PortalShape
-import ca.uqac.mobile.dioramaportal.VideoCall
+import ca.uqac.mobile.dioramaportal.Call.VideoCall
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**

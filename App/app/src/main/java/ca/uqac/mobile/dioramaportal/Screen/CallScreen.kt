@@ -58,7 +58,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import ca.uqac.mobile.dioramaportal.Log.AppLog
 import ca.uqac.mobile.dioramaportal.ViewModel.CallViewModel
 import ca.uqac.mobile.dioramaportal.Log.LogList
-import ca.uqac.mobile.dioramaportal.VideoCall
+import ca.uqac.mobile.dioramaportal.Call.ProxySink
+import ca.uqac.mobile.dioramaportal.Call.VideoCall
 import kotlinx.coroutines.delay
 import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
@@ -137,7 +138,7 @@ private val PANEL_HEIGHT = 360.dp
  * - glisser, à un ou deux doigts : déplace l'image, qui suit le doigt, là où elle dépasse de la zone.
  * Un glissement ou un pincement est consommé : il ne compte ni comme un appui ni comme un appui long.
  */
-private fun Modifier.portalGestures(vm: CallViewModel, sink: VideoCall.ProxySink): Modifier = pointerInput(vm, sink) {
+private fun Modifier.portalGestures(vm: CallViewModel, sink: ProxySink): Modifier = pointerInput(vm, sink) {
     awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false)
         var rawZoom = vm.portalShape.value.zoom // zoom des doigts, sans le cran : il permet d'en sortir
@@ -345,7 +346,7 @@ private fun VideoArea(vm: CallViewModel, modifier: Modifier) {
 @Composable
 fun VideoView(
     call: VideoCall,
-    sink: VideoCall.ProxySink,
+    sink: ProxySink,
     mirror: Boolean,
     onTop: Boolean = false,
 ) {

@@ -31,7 +31,7 @@ import java.net.URL
  * traverse pas le VPN : il faut une clé d'API (console Tailscale → Settings → Keys →
  * « Generate access token »), saisie une fois dans l'app et gardée sur l'appareil.
  *
- * Pour chaque appareil, on teste aussi si l'app y est ouverte (port [PeerLink.PORT]).
+ * Pour chaque appareil, on teste aussi si l'app y est ouverte (port [Protocol.PORT]).
  */
 class TailscaleDirectory(context: Context) {
 
@@ -102,7 +102,7 @@ class TailscaleDirectory(context: Context) {
      */
     fun setVisible(isVisible: Boolean) {
         visible = isVisible
-        announce(if (isVisible) PeerLink.HELLO else PeerLink.BYE)
+        announce(if (isVisible) Protocol.HELLO else Protocol.BYE)
     }
 
     /** Le VPN de cet appareil est tombé : on ne peut plus joindre personne. */
@@ -127,7 +127,7 @@ class TailscaleDirectory(context: Context) {
         refreshJob?.cancel() // un seul rafraîchissement à la fois
         refreshJob = scope.launch {
             val result = try {
-                val myIps = PeerLink.localAddresses().map { it.substringBefore(' ') }.toSet()
+                val myIps = NetworkUtils.localAddresses().map { it.substringBefore(' ') }.toSet()
                 val devices = fetchWithRetry(key)
                     .map { it.copy(isSelf = it.ip in myIps) }
                     .map { d -> async { if (d.isSelf) d else d.copy(appOpen = probe(d.ip)) } }
@@ -144,7 +144,7 @@ class TailscaleDirectory(context: Context) {
             }
             _state.value = result
             // Liste à jour : si notre app est à l'écran, on prévient les autres.
-            if (result is State.Loaded && visible) announce(PeerLink.HELLO)
+            if (result is State.Loaded && visible) announce(Protocol.HELLO)
         }
     }
 
@@ -153,7 +153,7 @@ class TailscaleDirectory(context: Context) {
      * car [scope] est annulé juste après et couperait les envois en cours.
      */
     fun close() {
-        if (visible) announce(PeerLink.BYE, inScope = CoroutineScope(Dispatchers.IO)) // sinon déjà envoyé
+        if (visible) announce(Protocol.BYE, inScope = CoroutineScope(Dispatchers.IO)) // sinon déjà envoyé
         scope.cancel()
     }
 
@@ -161,7 +161,7 @@ class TailscaleDirectory(context: Context) {
     private fun sendLine(ip: String, line: String) {
         runCatching {
             Socket().use { s ->
-                s.connect(InetSocketAddress(ip, PeerLink.PORT), PROBE_TIMEOUT_MS)
+                s.connect(InetSocketAddress(ip, Protocol.PORT), PROBE_TIMEOUT_MS)
                 s.getOutputStream().write("$line\n".toByteArray())
             }
         }
@@ -217,16 +217,16 @@ class TailscaleDirectory(context: Context) {
     }
 
     /**
-     * L'app est-elle à l'écran sur cet appareil ? On envoie [PeerLink.PING] : l'app répond
-     * [PeerLink.PONG] si elle est à l'écran, [PeerLink.AWAY] si elle tourne en arrière-plan.
+     * L'app est-elle à l'écran sur cet appareil ? On envoie [Protocol.PING] : l'app répond
+     * [Protocol.PONG] si elle est à l'écran, [Protocol.AWAY] si elle tourne en arrière-plan.
      * Seul PONG compte comme « présent ».
      */
     private fun probe(ip: String): Boolean = try {
         Socket().use { s ->
-            s.connect(InetSocketAddress(ip, PeerLink.PORT), PROBE_TIMEOUT_MS)
+            s.connect(InetSocketAddress(ip, Protocol.PORT), PROBE_TIMEOUT_MS)
             s.soTimeout = PROBE_TIMEOUT_MS
-            s.getOutputStream().write("${PeerLink.PING}\n".toByteArray())
-            s.getInputStream().bufferedReader().readLine() == PeerLink.PONG
+            s.getOutputStream().write("${Protocol.PING}\n".toByteArray())
+            s.getInputStream().bufferedReader().readLine() == Protocol.PONG
         }
     } catch (_: Exception) {
         false

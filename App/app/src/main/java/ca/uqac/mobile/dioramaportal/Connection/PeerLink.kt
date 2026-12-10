@@ -1,6 +1,16 @@
 package ca.uqac.mobile.dioramaportal.Connection
 
 import android.os.Build
+import ca.uqac.mobile.dioramaportal.Connection.Protocol.ACCEPT
+import ca.uqac.mobile.dioramaportal.Connection.Protocol.AWAY
+import ca.uqac.mobile.dioramaportal.Connection.Protocol.BUSY
+import ca.uqac.mobile.dioramaportal.Connection.Protocol.BYE
+import ca.uqac.mobile.dioramaportal.Connection.Protocol.HELLO
+import ca.uqac.mobile.dioramaportal.Connection.Protocol.PING
+import ca.uqac.mobile.dioramaportal.Connection.Protocol.PONG
+import ca.uqac.mobile.dioramaportal.Connection.Protocol.PORT
+import ca.uqac.mobile.dioramaportal.Connection.Protocol.REJECT
+import ca.uqac.mobile.dioramaportal.Connection.Protocol.REQUEST
 import ca.uqac.mobile.dioramaportal.Log.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,19 +21,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.BufferedReader
 import java.io.BufferedWriter
-import java.net.Inet4Address
 import java.net.InetSocketAddress
-import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 
 /**
  * Lien minimal entre deux appareils : un socket TCP sur un port fixe,
- * un message texte par ligne. Chaque appareil écoute ; celui qui saisit
+ * un message texte par ligne (voir [Protocol]). Chaque appareil écoute ; celui qui saisit
  * l'adresse de l'autre (IP Tailscale 100.x.y.z ou nom MagicDNS) se connecte
  * et devient l'initiateur.
  *
@@ -34,16 +41,13 @@ class PeerLink {
 
     enum class Status { IDLE, LISTENING, CONNECTING, WAITING_ANSWER, CONNECTED }
 
-    /** Demande entrante en attente de réponse de l'utilisateur (null s'il n'y en a pas). */
-    data class IncomingRequest(val from: String, val name: String)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val _incoming = MutableStateFlow<IncomingRequest?>(null)
-    val incoming: StateFlow<IncomingRequest?> = _incoming.asStateFlow()
+    /** Demande entrante en attente de réponse ; tout accès se fait sous synchronized(this). */
+    private val pending = PendingRequest(scope)
 
-    // Socket mis de côté pendant que la pop-up est affichée
-    private var pendingSocket: Socket? = null
-    private var pendingReader: BufferedReader? = null
-    private var pendingTimeout: Job? = null
+    /** Demande entrante à afficher (null s'il n'y en a pas). */
+    val incoming: StateFlow<IncomingRequest?> = pending.request
 
     /** Socket de notre demande sortante (avant ACCEPT), gardé pour pouvoir l'annuler. */
     @Volatile private var outgoing: Socket? = null
@@ -51,8 +55,6 @@ class PeerLink {
     /** Appareil qu'on est en train d'appeler (null si aucune demande en cours). */
     private val _calling = MutableStateFlow<String?>(null)
     val calling: StateFlow<String?> = _calling.asStateFlow()
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Un seul envoi à la fois, dans l'ordre : l'offre doit partir avant les candidats ICE. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -94,7 +96,7 @@ class PeerLink {
     fun startListening() {
         if (server != null) return
         scope.launch {
-            val ss = bindWithRetry() ?: return@launch
+            val ss = NetworkUtils.bindWithRetry(PORT, stop = { closed }, log = ::log) ?: return@launch
             server = ss
             if (socket == null) _status.value = Status.LISTENING
             log("En écoute sur le port $PORT")
@@ -107,26 +109,6 @@ class PeerLink {
                 if (!closed) log("Erreur serveur : ${e.message}")
             }
         }
-    }
-
-    /**
-     * Le port peut être encore tenu un instant par l'instance précédente (activité relancée
-     * avant que l'ancienne soit fermée) : on réessaie quelques secondes au lieu d'abandonner.
-     */
-    private suspend fun bindWithRetry(): ServerSocket? {
-        repeat(BIND_ATTEMPTS) { attempt ->
-            if (closed) return null
-            try {
-                return ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(PORT))
-                }
-            } catch (e: Exception) {
-                if (attempt == BIND_ATTEMPTS - 1) log("Erreur serveur : port $PORT indisponible (${e.message})")
-                delay(BIND_RETRY_MS)
-            }
-        }
-        return null
     }
 
     /** Envoie une demande de connexion à l'autre appareil (IP ou nom d'hôte) et attend sa réponse. */
@@ -214,7 +196,7 @@ class PeerLink {
     fun close() {
         closed = true
         cancelRequest()
-        synchronized(this) { takePending() }?.let { (s, _) -> runCatching { s.close() } }
+        synchronized(this) { pending.take() }?.let { (s, _) -> runCatching { s.close() } }
         disconnect()
         runCatching { server?.close() }
         server = null
@@ -255,16 +237,14 @@ class PeerLink {
             return
         }
         synchronized(this) {
-            if (socket != null || pendingSocket != null) {   // déjà en appel ou demande déjà affichée
+            if (socket != null || pending.isPending) {   // déjà en appel ou demande déjà affichée
                 runCatching { s.getOutputStream().write("$BUSY\n".toByteArray()); s.close() }
                 return
             }
-            pendingSocket = s
-            pendingReader = reader
-            _incoming.value = IncomingRequest(from, first.removePrefix("$REQUEST ").trim())
-            log("Demande de connexion de $from")
             // Personne ne répond : refus automatique
-            pendingTimeout = scope.launch { delay(ANSWER_TIMEOUT_MS.toLong()); rejectIncoming() }
+            pending.hold(s, reader, IncomingRequest(from, first.removePrefix("$REQUEST ").trim()),
+                timeoutMs = ANSWER_TIMEOUT_MS.toLong(), onTimeout = { rejectIncoming() })
+            log("Demande de connexion de $from")
         }
 
         // Seul lecteur de ce socket, avant comme après l'acceptation. Avant ACCEPT, l'appelant
@@ -277,8 +257,8 @@ class PeerLink {
         } catch (_: Exception) {
         }
         synchronized(this) {
-            if (pendingSocket === s) {
-                takePending()                         // ferme la pop-up d'acceptation
+            if (pending.holds(s)) {
+                pending.take()                        // ferme la pop-up d'acceptation
                 log("Demande annulée par $from")
             }
         }
@@ -287,7 +267,7 @@ class PeerLink {
     }
 
     fun acceptIncoming() = scope.launch {
-        val (s, r) = synchronized(this@PeerLink) { takePending() } ?: return@launch
+        val (s, r) = synchronized(this@PeerLink) { pending.take() } ?: return@launch
         try {
             // handleIncoming lit déjà ce socket : attach ne lance pas de seconde lecture.
             // Attaché avant d'envoyer ACCEPT, pour que l'offre de l'appelant soit bien traitée.
@@ -301,19 +281,9 @@ class PeerLink {
     }
 
     fun rejectIncoming() = scope.launch {
-        val (s, _) = synchronized(this@PeerLink) { takePending() } ?: return@launch
+        val (s, _) = synchronized(this@PeerLink) { pending.take() } ?: return@launch
         runCatching { s.getOutputStream().write("$REJECT\n".toByteArray()); s.close() }
         log("Demande refusée")
-    }
-
-    /** Retire la demande en attente (appeler sous synchronized). */
-    private fun takePending(): Pair<Socket, BufferedReader>? {
-        val s = pendingSocket ?: return null
-        val r = pendingReader!!
-        pendingSocket = null; pendingReader = null
-        pendingTimeout?.cancel(); pendingTimeout = null
-        _incoming.value = null
-        return s to r
     }
 
     private fun attach(
@@ -354,35 +324,9 @@ class PeerLink {
         AppLog.log(msg)
     }
 
-    companion object {
-        const val PORT = 47800
-        /** Test de présence : l'app répond [PONG] sans ouvrir de session. */
-        const val PING = "PING"
-        const val PONG = "PONG"
-        /** Réponse au PING quand l'app tourne mais n'est pas à l'écran. */
-        const val AWAY = "AWAY"
-        const val REQUEST = "REQUEST"
-        const val ACCEPT = "ACCEPT"
-        const val REJECT = "REJECT"
-        const val BUSY = "BUSY"
-        /** Annonces de présence, envoyées aux autres appareils sans attendre de réponse. */
-        const val HELLO = "HELLO"
-        const val BYE = "BYE"
-        private const val ANSWER_TIMEOUT_MS = 30_000
-        private const val CONNECT_TIMEOUT_MS = 5000
-        private const val FIRST_LINE_TIMEOUT_MS = 5000
-        private const val BIND_ATTEMPTS = 20
-        private const val BIND_RETRY_MS = 500L
-
-        /** Adresses IPv4 locales (l'IP Tailscale commence par 100.). */
-        fun localAddresses(): List<String> = runCatching {
-            NetworkInterface.getNetworkInterfaces().toList()
-                .filter { it.isUp && !it.isLoopback }
-                .flatMap { nif ->
-                    nif.inetAddresses.toList()
-                        .filterIsInstance<Inet4Address>()
-                        .map { "${it.hostAddress} (${nif.name})" }
-                }
-        }.getOrDefault(emptyList())
+    private companion object {
+        const val ANSWER_TIMEOUT_MS = 30_000
+        const val CONNECT_TIMEOUT_MS = 5000
+        const val FIRST_LINE_TIMEOUT_MS = 5000
     }
 }
