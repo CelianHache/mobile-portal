@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import ca.uqac.mobile.dioramaportal.Log.AppLog
 import ca.uqac.mobile.dioramaportal.ViewModel.CallViewModel
 import ca.uqac.mobile.dioramaportal.Log.LogList
+import ca.uqac.mobile.dioramaportal.Connection.NetworkUtils
 import ca.uqac.mobile.dioramaportal.Connection.PeerLink
 import ca.uqac.mobile.dioramaportal.Connection.TailscaleDirectory
 
@@ -77,7 +78,7 @@ fun ConnectScreen(vm: CallViewModel, modifier: Modifier = Modifier) {
 /** Onglet réseau local : même Wi-Fi ou point d'accès, connexion par adresse IP. */
 @Composable
 private fun LocalTab(link: PeerLink, connecting: Boolean) {
-    val addresses = remember { PeerLink.localAddresses().filterNot { it.contains("(tun") } }
+    val addresses = remember { NetworkUtils.localAddresses().filterNot { it.contains("(tun") } }
     Text("Les deux appareils doivent être sur le même Wi-Fi ou point d'accès.")
     SectionTitle("Cet appareil")
     if (addresses.isEmpty()) Text("Aucune adresse sur le réseau local.")
@@ -94,7 +95,7 @@ private fun TailscaleTab(link: PeerLink, ts: TailscaleDirectory, connecting: Boo
 
     SectionTitle("Cet appareil")
     val self = loaded?.devices?.firstOrNull { it.isSelf }
-    val tunAddresses = remember { PeerLink.localAddresses().filter { it.contains("(tun") } }
+    val tunAddresses = remember { NetworkUtils.localAddresses().filter { it.contains("(tun") } }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             when {

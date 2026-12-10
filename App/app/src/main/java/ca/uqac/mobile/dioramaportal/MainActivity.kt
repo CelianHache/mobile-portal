@@ -45,7 +45,6 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
-    // Survit à la rotation : le socket et l'appel ne sont pas recréés.
     private val vm: CallViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,7 +80,7 @@ class MainActivity : ComponentActivity() {
                 val request by vm.link.incoming.collectAsState()
                 request?.let { r ->
                     AlertDialog(
-                        onDismissRequest = { },        // pas de fermeture en touchant à côté : il faut répondre
+                        onDismissRequest = { },
                         title = { Text("Demande de connexion") },
                         text = { Text("${vm.tailscale.nameOf(r.from) ?: r.name} (${r.from}) veut ouvrir un appel vidéo.") },
                         confirmButton = { TextButton(onClick = { vm.link.acceptIncoming() }) { Text("Accepter") } },
@@ -91,7 +90,7 @@ class MainActivity : ComponentActivity() {
                 val calling by vm.link.calling.collectAsState()
                 calling?.let { host ->
                     AlertDialog(
-                        onDismissRequest = { },        // seul le bouton ferme la pop-up
+                        onDismissRequest = { },
                         title = { Text("Demande envoyée") },
                         text = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -139,7 +138,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (!isChangingConfigurations) {
             vm.call.pauseCamera()
-            vm.setAppVisible(false) // BYE : les autres ne nous voient plus
+            vm.setAppVisible(false)
         }
     }
 
